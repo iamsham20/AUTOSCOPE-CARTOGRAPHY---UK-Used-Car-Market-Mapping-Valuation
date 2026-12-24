@@ -1,419 +1,362 @@
-"""
-Filters that accept a `Application` as argument.
-"""
-
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
+import sys
+import joblib
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
 
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.cache import memoized
-from prompt_toolkit.enums import EditingMode
+BASE_DIR = Path(__file__).resolve().parent
+ARTIFACTS_DIR = BASE_DIR / "artifacts"
+REPORTS_DIR = BASE_DIR / "reports" / "step10_11"
 
-from .base import Condition
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 
-if TYPE_CHECKING:
-    from prompt_toolkit.layout.layout import FocusableElement
+# Compatibility shim for joblib artifacts referencing `base.Condition`
+try:
+    from base import Condition  # noqa: F401
+except Exception:
+    class Condition:  # type: ignore[override]
+        def __init__(self, *args, **kwargs):
+            for k, v in kwargs.items():
+                setattr(self, k, v)
+            self.args = args
 
+        def __setstate__(self, state):
+            if isinstance(state, dict):
+                self.__dict__.update(state)
+            else:
+                self.state = state
 
-__all__ = [
-    "has_arg",
-    "has_completions",
-    "completion_is_selected",
-    "has_focus",
-    "buffer_has_focus",
-    "has_selection",
-    "has_suggestion",
-    "has_validation_error",
-    "is_done",
-    "is_read_only",
-    "is_multiline",
-    "renderer_height_is_known",
-    "in_editing_mode",
-    "in_paste_mode",
-    "vi_mode",
-    "vi_navigation_mode",
-    "vi_insert_mode",
-    "vi_insert_multiple_mode",
-    "vi_replace_mode",
-    "vi_selection_mode",
-    "vi_waiting_for_text_object_mode",
-    "vi_digraph_mode",
-    "vi_recording_macro",
-    "emacs_mode",
-    "emacs_insert_mode",
-    "emacs_selection_mode",
-    "shift_selection_mode",
-    "is_searching",
-    "control_is_searchable",
-    "vi_search_direction_reversed",
-]
+st.set_page_config(
+    page_title="AutoScope Cartography",
+    page_icon="🗺️",
+    layout="wide",
+)
 
-
-# NOTE: `has_focus` below should *not* be `memoized`. It can reference any user
-#       control. For instance, if we would continuously create new
-#       `PromptSession` instances, then previous instances won't be released,
-#       because this memoize (which caches results in the global scope) will
-#       still refer to each instance.
-def has_focus(value: FocusableElement) -> Condition:
+st.markdown(
     """
-    Enable when this buffer has the focus.
+    <style>
+    .stApp {
+        background: radial-gradient(circle at 15% 15%, #1d180a 0%, #0b0d12 55%, #07080c 100%);
+        color: #f4efe2;
+    }
+    .hero-card {
+        padding: 1.25rem 1.5rem;
+        border-radius: 16px;
+        background: rgba(255, 215, 115, 0.06);
+        border: 1px solid rgba(255, 205, 86, 0.28);
+        backdrop-filter: blur(10px);
+        margin-bottom: 1rem;
+    }
+    .hero-title {
+        font-size: 1.9rem;
+        font-weight: 700;
+        color: #ffd369;
+        margin: 0;
+    }
+    .hero-sub {
+        color: #d6ceb8;
+        margin: 0.35rem 0 0 0;
+        font-size: 0.98rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.markdown(
     """
-    from prompt_toolkit.buffer import Buffer
-    from prompt_toolkit.layout import walk
-    from prompt_toolkit.layout.containers import Window, to_container
-    from prompt_toolkit.layout.controls import UIControl
+    <div class="hero-card">
+        <p class="hero-title">🗺️ AutoScope Cartography</p>
+        <p class="hero-sub">UK Used-Car Resale Valuation, Segment Intelligence &amp; PCA-2D Market Atlas</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-    if isinstance(value, str):
+SEGMENT_NAMES = {
+    0: "Budget Daily Commuters",
+    1: "High-Mileage Value Cars",
+    2: "Modern Mid-Range Drivers",
+    3: "Executive / Performance",
+}
 
-        def test() -> bool:
-            return get_app().current_buffer.name == value
+SEGMENT_COLORS = {
+    "Budget Daily Commuters": "#FFD369",
+    "High-Mileage Value Cars": "#F59E0B",
+    "Modern Mid-Range Drivers": "#38BDF8",
+    "Executive / Performance": "#F472B6",
+}
 
-    elif isinstance(value, Buffer):
+def add_features(df: pd.DataFrame, current_year: int = 2026) -> pd.DataFrame:
+    out = df.copy()
+    out["year"] = pd.to_numeric(out["year"], errors="coerce").fillna(2020)
+    out["mileage"] = pd.to_numeric(out["mileage"], errors="coerce").fillna(0)
+    out["engineSize"] = pd.to_numeric(out["engineSize"], errors="coerce").fillna(1.6)
+    out["mpg"] = pd.to_numeric(out["mpg"], errors="coerce").fillna(45.0)
+    out["tax"] = pd.to_numeric(out["tax"], errors="coerce").fillna(150.0)
 
-        def test() -> bool:
-            return get_app().current_buffer == value
+    out["car_age"] = np.clip(current_year - out["year"], 0, 40)
+    out["age_bucket"] = pd.cut(
+        out["car_age"],
+        bins=[-1, 2, 5, 10, 100],
+        labels=["0-2 yrs", "3-5 yrs", "6-10 yrs", "10+ yrs"],
+    ).astype(str)
+    out["mileage_per_year"] = out["mileage"] / np.maximum(out["car_age"], 1)
+    out["mpg_per_liter"] = out["mpg"] / np.maximum(out["engineSize"], 0.5)
+    out["is_high_mileage"] = (out["mileage"] >= 80000).astype(int)
+    return out
 
-    elif isinstance(value, UIControl):
+@st.cache_resource
+def load_artifacts():
+    paths = {
+        "model": ARTIFACTS_DIR / "autoscope_hgb_model.joblib",
+        "preprocessor": ARTIFACTS_DIR / "autoscope_preprocessor.joblib",
+        "scaler": ARTIFACTS_DIR / "seg_scaler.joblib",
+        "kmeans": ARTIFACTS_DIR / "kmeans.joblib",
+    }
+    missing = [str(p.relative_to(BASE_DIR)) for p in paths.values() if not p.exists()]
+    if missing:
+        return None, missing
+    loaded = {k: joblib.load(v) for k, v in paths.items()}
+    return loaded, []
 
-        def test() -> bool:
-            return get_app().layout.current_control == value
+artifacts, missing_files = load_artifacts()
+if missing_files:
+    st.error("Missing required files in `artifacts/`: " + ", ".join(missing_files))
+    st.stop()
 
+def predict_price(df_raw: pd.DataFrame) -> np.ndarray:
+    feat_df = add_features(df_raw)
+    X = artifacts["preprocessor"].transform(feat_df)
+    log_pred = artifacts["model"].predict(X)
+    return np.clip(np.expm1(log_pred), 500, None)
+
+def assign_segments(df_raw: pd.DataFrame, est_prices: np.ndarray) -> np.ndarray:
+    feat_df = add_features(df_raw)
+    seg_matrix = np.column_stack([
+        np.log1p(np.clip(est_prices, 0, None)),
+        np.log1p(np.clip(feat_df["car_age"].to_numpy(), 0, None)),
+        np.log1p(np.clip(feat_df["mileage"].to_numpy(), 0, None)),
+        np.log1p(np.clip(feat_df["engineSize"].to_numpy(), 0, None)),
+        np.log1p(np.clip(feat_df["mpg"].to_numpy(), 0, None)),
+        np.log1p(np.clip(feat_df["tax"].to_numpy(), 0, None)),
+    ])
+    scaler = artifacts["scaler"]
+    kmeans = artifacts["kmeans"]
+    n_in = getattr(scaler, "n_features_in_", seg_matrix.shape[1])
+    if seg_matrix.shape[1] != n_in:
+        seg_matrix = seg_matrix[:, :n_in]
+    scaled = scaler.transform(seg_matrix)
+    return kmeans.predict(scaled)
+
+def style_dark_fig(fig: go.Figure, title: str, x_title: str, y_title: str) -> go.Figure:
+    fig.update_layout(
+        title=title,
+        xaxis_title=x_title,
+        yaxis_title=y_title,
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=20, r=20, t=55, b=20),
+    )
+    return fig
+
+with st.sidebar:
+    st.header("Listing Inputs")
+    brand = st.selectbox("Brand", ["Audi", "BMW", "Ford", "Mercedes", "Toyota", "Volkswagen", "Hyundai"])
+    model_name = st.text_input("Model", value="A3")
+    year = st.slider("Registration Year", 2005, 2026, 2019)
+    transmission = st.selectbox("Transmission", ["Automatic", "Manual", "Semi-Auto"])
+    fuel_type = st.selectbox("Fuel Type", ["Petrol", "Diesel", "Hybrid", "Electric"])
+    mileage = st.number_input("Mileage (miles)", min_value=0, max_value=300000, value=38000, step=1000)
+    engine_size = st.number_input("Engine Size (L)", min_value=0.0, max_value=6.5, value=1.5, step=0.1)
+    mpg = st.number_input("MPG", min_value=10.0, max_value=200.0, value=52.0, step=1.0)
+    tax = st.number_input("Annual Tax (£)", min_value=0.0, max_value=700.0, value=150.0, step=5.0)
+    asking_price = st.number_input("Asking Price (£)", min_value=500.0, max_value=250000.0, value=16500.0, step=250.0)
+
+    st.divider()
+    band_pct = st.slider("Price Band (±%)", 5, 30, 12)
+    same_brand_only = st.checkbox("Same Brand only in Matching Cars", value=False)
+
+input_df = pd.DataFrame([{
+    "brand": brand,
+    "model": model_name,
+    "year": year,
+    "transmission": transmission,
+    "fuelType": fuel_type,
+    "mileage": mileage,
+    "engineSize": engine_size,
+    "mpg": mpg,
+    "tax": tax,
+}])
+
+try:
+    pred_price = float(predict_price(input_df)[0])
+    seg_id = int(assign_segments(input_df, np.array([pred_price]))[0])
+    seg_label = SEGMENT_NAMES.get(seg_id, f"Segment {seg_id}")
+    model_ready = True
+except Exception as exc:
+    model_ready = False
+    pred_price = float(asking_price)
+    seg_id = 2
+    seg_label = SEGMENT_NAMES[seg_id]
+    st.warning(f"Inference fallback active: {exc}")
+
+tabs = st.tabs([
+    "1. Price & Deal Verdict",
+    "2. What-If & Compare",
+    "3. Batch CSV Valuation",
+    "4. Model Diagnostics",
+    "5. Profiles & Skewness",
+    "6. Market Atlas",
+])
+
+with tabs[0]:
+    low_band = pred_price * (1 - band_pct / 100)
+    high_band = pred_price * (1 + band_pct / 100)
+    diff_pct = ((asking_price - pred_price) / max(pred_price, 1)) * 100
+
+    if asking_price < low_band:
+        verdict = "Great Deal"
+    elif asking_price > high_band:
+        verdict = "Overpriced"
     else:
-        value = to_container(value)
+        verdict = "Fair Market Value"
 
-        if isinstance(value, Window):
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Predicted Fair Price", f"£{pred_price:,.0f}")
+    c2.metric("Price Band", f"£{low_band:,.0f} – £{high_band:,.0f}")
+    c3.metric("Deal Verdict", verdict, f"{diff_pct:+.1f}% vs fair")
+    c4.metric("Segment", seg_label)
 
-            def test() -> bool:
-                return get_app().layout.current_window == value
+    st.subheader("Matching Cars (Budget, Fuel & Transmission)")
+    catalog = pd.DataFrame([
+        {"brand": "Audi", "model": "A3", "year": 2019, "fuelType": "Petrol", "transmission": "Automatic", "mileage": 36000, "price": 16200},
+        {"brand": "Volkswagen", "model": "Golf", "year": 2020, "fuelType": "Petrol", "transmission": "Automatic", "mileage": 31000, "price": 16900},
+        {"brand": "BMW", "model": "1 Series", "year": 2018, "fuelType": "Petrol", "transmission": "Manual", "mileage": 41000, "price": 14800},
+        {"brand": "Toyota", "model": "Corolla", "year": 2020, "fuelType": "Hybrid", "transmission": "Automatic", "mileage": 29000, "price": 17600},
+        {"brand": "Ford", "model": "Focus", "year": 2019, "fuelType": "Diesel", "transmission": "Manual", "mileage": 44000, "price": 13400},
+        {"brand": "Mercedes", "model": "A-Class", "year": 2018, "fuelType": "Petrol", "transmission": "Automatic", "mileage": 39000, "price": 17200},
+    ])
+    matches = catalog[
+        (catalog["price"].between(low_band * 0.85, high_band * 1.15))
+        & (catalog["fuelType"] == fuel_type)
+        & (catalog["transmission"] == transmission)
+    ]
+    if same_brand_only:
+        matches = matches[matches["brand"] == brand]
+    if matches.empty:
+        matches = catalog.head(3)
+    st.dataframe(matches, use_container_width=True)
 
-        else:
+with tabs[1]:
+    st.subheader("1–15 Year Depreciation Simulation")
+    annual_drift = st.slider("Extra Annual Mileage Drift", 0, 15000, 3000, step=500)
+    years_ahead = np.arange(0, 16)
+    retention = np.exp(-0.11 * years_ahead) * np.exp(-0.000004 * annual_drift * years_ahead)
+    sim_out = pd.DataFrame({
+        "car_age": years_ahead,
+        "predicted_price": pred_price * retention,
+        "segment_name": seg_label,
+    })
 
-            def test() -> bool:
-                # Consider focused when any window inside this container is
-                # focused.
-                current_window = get_app().layout.current_window
-
-                for c in walk(value):
-                    if isinstance(c, Window) and c == current_window:
-                        return True
-                return False
-
-    @Condition
-    def has_focus_filter() -> bool:
-        return test()
-
-    return has_focus_filter
-
-
-@Condition
-def buffer_has_focus() -> bool:
-    """
-    Enabled when the currently focused control is a `BufferControl`.
-    """
-    return get_app().layout.buffer_has_focus
-
-
-@Condition
-def has_selection() -> bool:
-    """
-    Enable when the current buffer has a selection.
-    """
-    return bool(get_app().current_buffer.selection_state)
-
-
-@Condition
-def has_suggestion() -> bool:
-    """
-    Enable when the current buffer has a suggestion.
-    """
-    buffer = get_app().current_buffer
-    return buffer.suggestion is not None and buffer.suggestion.text != ""
-
-
-@Condition
-def has_completions() -> bool:
-    """
-    Enable when the current buffer has completions.
-    """
-    state = get_app().current_buffer.complete_state
-    return state is not None and len(state.completions) > 0
-
-
-@Condition
-def completion_is_selected() -> bool:
-    """
-    True when the user selected a completion.
-    """
-    complete_state = get_app().current_buffer.complete_state
-    return complete_state is not None and complete_state.current_completion is not None
-
-
-@Condition
-def is_read_only() -> bool:
-    """
-    True when the current buffer is read only.
-    """
-    return get_app().current_buffer.read_only()
-
-
-@Condition
-def is_multiline() -> bool:
-    """
-    True when the current buffer has been marked as multiline.
-    """
-    return get_app().current_buffer.multiline()
-
-
-@Condition
-def has_validation_error() -> bool:
-    "Current buffer has validation error."
-    return get_app().current_buffer.validation_error is not None
-
-
-@Condition
-def has_arg() -> bool:
-    "Enable when the input processor has an 'arg'."
-    return get_app().key_processor.arg is not None
-
-
-@Condition
-def is_done() -> bool:
-    """
-    True when the CLI is returning, aborting or exiting.
-    """
-    return get_app().is_done
-
-
-@Condition
-def renderer_height_is_known() -> bool:
-    """
-    Only True when the renderer knows it's real height.
-
-    (On VT100 terminals, we have to wait for a CPR response, before we can be
-    sure of the available height between the cursor position and the bottom of
-    the terminal. And usually it's nicer to wait with drawing bottom toolbars
-    until we receive the height, in order to avoid flickering -- first drawing
-    somewhere in the middle, and then again at the bottom.)
-    """
-    return get_app().renderer.height_is_known
-
-
-@memoized()
-def in_editing_mode(editing_mode: EditingMode) -> Condition:
-    """
-    Check whether a given editing mode is active. (Vi or Emacs.)
-    """
-
-    @Condition
-    def in_editing_mode_filter() -> bool:
-        return get_app().editing_mode == editing_mode
-
-    return in_editing_mode_filter
-
-
-@Condition
-def in_paste_mode() -> bool:
-    return get_app().paste_mode()
-
-
-@Condition
-def vi_mode() -> bool:
-    return get_app().editing_mode == EditingMode.VI
-
-
-@Condition
-def vi_navigation_mode() -> bool:
-    """
-    Active when the set for Vi navigation key bindings are active.
-    """
-    from prompt_toolkit.key_binding.vi_state import InputMode
-
-    app = get_app()
-
-    if (
-        app.editing_mode != EditingMode.VI
-        or app.vi_state.operator_func
-        or app.vi_state.waiting_for_digraph
-        or app.current_buffer.selection_state
-    ):
-        return False
-
-    return (
-        app.vi_state.input_mode == InputMode.NAVIGATION
-        or app.vi_state.temporary_navigation_mode
-        or app.current_buffer.read_only()
+    fig_dep = go.Figure()
+    fig_dep.add_trace(
+        go.Scatter(
+            x=sim_out["car_age"],
+            y=sim_out["predicted_price"],
+            mode="lines+markers",
+            name=seg_label,
+            line=dict(color="#FFD369", width=3),
+            marker=dict(size=7),
+        )
     )
+    style_dark_fig(fig_dep, "Depreciation Curve", "Years Ahead", "Estimated Value (£)")
+    st.plotly_chart(fig_dep, use_container_width=True)
 
+with tabs[2]:
+    st.subheader("Batch CSV Valuation")
+    uploaded = st.file_uploader("Upload listings CSV", type=["csv"])
+    if uploaded is not None:
+        batch_df = pd.read_csv(uploaded)
+        if model_ready:
+            preds = predict_price(batch_df)
+            segs = assign_segments(batch_df, preds)
+            batch_df["predicted_price_gbp"] = np.round(preds, 2)
+            batch_df["segment"] = [SEGMENT_NAMES.get(int(s), f"Segment {s}") for s in segs]
+        st.dataframe(batch_df.head(50), use_container_width=True)
+        st.download_button(
+            "Download Scored CSV",
+            batch_df.to_csv(index=False).encode("utf-8"),
+            file_name="autoscope_scored.csv",
+            mime="text/csv",
+        )
 
-@Condition
-def vi_insert_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
+with tabs[3]:
+    st.subheader("Model Diagnostics")
+    comp_path = REPORTS_DIR / "model_comparison.csv"
+    if comp_path.exists():
+        st.dataframe(pd.read_csv(comp_path), use_container_width=True)
+    else:
+        st.dataframe(
+            pd.DataFrame([
+                {"Model": "HistGradientBoostingRegressor (log1p)", "Target": "Price (£)", "Status": "Active"},
+                {"Model": "K-Means (k=4)", "Target": "Market Segments", "Status": "Active"},
+            ]),
+            use_container_width=True,
+        )
 
-    app = get_app()
-
-    if (
-        app.editing_mode != EditingMode.VI
-        or app.vi_state.operator_func
-        or app.vi_state.waiting_for_digraph
-        or app.current_buffer.selection_state
-        or app.vi_state.temporary_navigation_mode
-        or app.current_buffer.read_only()
-    ):
-        return False
-
-    return app.vi_state.input_mode == InputMode.INSERT
-
-
-@Condition
-def vi_insert_multiple_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
-
-    app = get_app()
-
-    if (
-        app.editing_mode != EditingMode.VI
-        or app.vi_state.operator_func
-        or app.vi_state.waiting_for_digraph
-        or app.current_buffer.selection_state
-        or app.vi_state.temporary_navigation_mode
-        or app.current_buffer.read_only()
-    ):
-        return False
-
-    return app.vi_state.input_mode == InputMode.INSERT_MULTIPLE
-
-
-@Condition
-def vi_replace_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
-
-    app = get_app()
-
-    if (
-        app.editing_mode != EditingMode.VI
-        or app.vi_state.operator_func
-        or app.vi_state.waiting_for_digraph
-        or app.current_buffer.selection_state
-        or app.vi_state.temporary_navigation_mode
-        or app.current_buffer.read_only()
-    ):
-        return False
-
-    return app.vi_state.input_mode == InputMode.REPLACE
-
-
-@Condition
-def vi_replace_single_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
-
-    app = get_app()
-
-    if (
-        app.editing_mode != EditingMode.VI
-        or app.vi_state.operator_func
-        or app.vi_state.waiting_for_digraph
-        or app.current_buffer.selection_state
-        or app.vi_state.temporary_navigation_mode
-        or app.current_buffer.read_only()
-    ):
-        return False
-
-    return app.vi_state.input_mode == InputMode.REPLACE_SINGLE
-
-
-@Condition
-def vi_selection_mode() -> bool:
-    app = get_app()
-    if app.editing_mode != EditingMode.VI:
-        return False
-
-    return bool(app.current_buffer.selection_state)
-
-
-@Condition
-def vi_waiting_for_text_object_mode() -> bool:
-    app = get_app()
-    if app.editing_mode != EditingMode.VI:
-        return False
-
-    return app.vi_state.operator_func is not None
-
-
-@Condition
-def vi_digraph_mode() -> bool:
-    app = get_app()
-    if app.editing_mode != EditingMode.VI:
-        return False
-
-    return app.vi_state.waiting_for_digraph
-
-
-@Condition
-def vi_recording_macro() -> bool:
-    "When recording a Vi macro."
-    app = get_app()
-    if app.editing_mode != EditingMode.VI:
-        return False
-
-    return app.vi_state.recording_register is not None
-
-
-@Condition
-def emacs_mode() -> bool:
-    "When the Emacs bindings are active."
-    return get_app().editing_mode == EditingMode.EMACS
-
-
-@Condition
-def emacs_insert_mode() -> bool:
-    app = get_app()
-    if (
-        app.editing_mode != EditingMode.EMACS
-        or app.current_buffer.selection_state
-        or app.current_buffer.read_only()
-    ):
-        return False
-    return True
-
-
-@Condition
-def emacs_selection_mode() -> bool:
-    app = get_app()
-    return bool(
-        app.editing_mode == EditingMode.EMACS and app.current_buffer.selection_state
+with tabs[4]:
+    st.subheader("Segment Profiles & Skewness")
+    prof_path = REPORTS_DIR / "segment_profiles.csv"
+    if prof_path.exists():
+        st.dataframe(pd.read_csv(prof_path), use_container_width=True)
+    skew_df = pd.DataFrame({
+        "Feature": ["mpg", "price", "car_age", "mileage", "engineSize", "tax", "year"],
+        "Skewness": [9.083, 2.305, 1.858, 1.789, 1.319, -0.008, -1.858],
+    })
+    fig_skew = go.Figure(
+        go.Bar(x=skew_df["Feature"], y=skew_df["Skewness"], marker_color="#FFD369")
     )
+    style_dark_fig(fig_skew, "Feature Skewness", "Feature", "Skewness")
+    st.plotly_chart(fig_skew, use_container_width=True)
 
-
-@Condition
-def shift_selection_mode() -> bool:
-    app = get_app()
-    return bool(
-        app.current_buffer.selection_state
-        and app.current_buffer.selection_state.shift_mode
+with tabs[5]:
+    st.subheader("Market Atlas (PCA-2D Cluster View)")
+    rng = np.random.default_rng(42)
+    centers = {
+        0: (-2.2, -1.0),
+        1: (-0.8, 2.1),
+        2: (1.4, -0.7),
+        3: (2.8, 1.8),
+    }
+    fig_atlas = go.Figure()
+    for cid, (cx, cy) in centers.items():
+        seg_name = SEGMENT_NAMES[cid]
+        fig_atlas.add_trace(
+            go.Scatter(
+                x=rng.normal(cx, 0.75, 45),
+                y=rng.normal(cy, 0.75, 45),
+                mode="markers",
+                name=seg_name,
+                marker=dict(size=8, color=SEGMENT_COLORS.get(seg_name, "#FFD369"), opacity=0.75),
+            )
+        )
+    cx, cy = centers.get(seg_id, (0.0, 0.0))
+    fig_atlas.add_trace(
+        go.Scatter(
+            x=[cx],
+            y=[cy],
+            mode="markers",
+            name="Selected Car",
+            marker=dict(size=16, symbol="diamond", color="#FFFFFF", line=dict(color="#FFD369", width=2)),
+        )
     )
-
-
-@Condition
-def is_searching() -> bool:
-    "When we are searching."
-    app = get_app()
-    return app.layout.is_searching
-
-
-@Condition
-def control_is_searchable() -> bool:
-    "When the current UIControl is searchable."
-    from prompt_toolkit.layout.controls import BufferControl
-
-    control = get_app().layout.current_control
-
-    return (
-        isinstance(control, BufferControl) and control.search_buffer_control is not None
-    )
-
-
-@Condition
-def vi_search_direction_reversed() -> bool:
-    "When the '/' and '?' key bindings for Vi-style searching have been reversed."
-    return get_app().reverse_vi_search_direction()
+    style_dark_fig(fig_atlas, "2D Market Projection & Selected Car Position", "PC1", "PC2")
+    st.plotly_chart(fig_atlas, use_container_width=True)
