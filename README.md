@@ -1,61 +1,117 @@
-# 🗺️ AutoScope Cartography — UK Used-Car Market Mapping & Valuation
+🗺️ AutoScope Cartography — UK Used-Car Market Mapping & Valuation
 
-An interactive **Streamlit** market intelligence dashboard for UK used-car resale valuation, deal verdicts, depreciation simulation, batch CSV scoring, and **PCA-2D cluster-boundary mapping** using Machine Learning.
+An interactive Streamlit dashboard for UK used-car resale valuation, deal verdicts, depreciation simulation, batch CSV scoring, matching car discovery, and PCA-2D cluster-boundary mapping using Machine Learning.
 
----
+🔗 Live Demo: https://autoscope-cartography---uk-used-car-market-mapping-valuation-y.streamlit.app/
 
-## ✨ Key Features (6 Interactive Tabs)
+----------------------------------------------------------------------------------------------------------------------
 
-1. **Price & Deal Verdict:** Predicts fair resale value with `±%` price bands, compares seller asking price (`Great Deal / Fair Market Value / Overpriced`), assigns a market segment, and recommends **matching cars** filtered by budget, fuel type, transmission, and an optional *Same Brand only* toggle.
-2. **What-If & Compare:** Simulates 1–15 year depreciation curves and value retention (%) with adjustable annual mileage drift.
-3. **Batch CSV Valuation:** Upload a CSV of car listings, score prices and segments in bulk, and export the results as a downloadable CSV.
-4. **Model Diagnostics:** Displays regression/clustering model benchmarks and comparison metrics (reads from `reports/step10_11/model_comparison.csv` with a reference fallback).
-5. **Profiles & Skewness:** Summarizes cluster profiles and feature skewness diagnostics across key numeric attributes.
-6. **Market Atlas (Cartography):** Maps the 4 K-Means segments into 2D PCA space with convex-hull cluster boundaries, projected centroids, a live **Selected Car** pin, and boundary-margin alerts.
+📌 Project Description
 
----
+AutoScope Cartography evaluates UK used-car resale prices and segments using a trained regression model and clustering pipeline:
 
-## 🧠 Architecture & Methodology
+Resale Valuation & Deal Verdicts: Estimates fair price with ±% bands, compares seller asking prices, assigns a cluster segment, and lists matching cars from Autoscope_Cleaned.csv.
 
-* **Regression Model:** `HistGradientBoostingRegressor` trained on `log1p(price)` with inverse transformation (`expm1`) for prediction.
-* **Segmentation:** `K-Means (k=4)` clustering on standardized log-transformed features (`price`, `car_age`, `mileage`, `engineSize`, `mpg`, `tax`):
-  * *Budget Daily Commuters*
-  * *High-Mileage Value Cars*
-  * *Modern Mid-Range Drivers*
-  * *Executive / Performance*
-* **Feature Engineering (`add_features`):** Computes `car_age`, `age_bucket`, `mileage_per_year`, `mpg_per_liter`, and `is_high_mileage` consistently across training and inference.
-* **UI Theme:** Custom **Midnight Gold** glassmorphism theme with mesh-gradient background, hero banner, and styled Plotly visualizations.
+What-If Depreciation & Retention: Simulates 1–15 year depreciation curves and value retention (%) with adjustable annual mileage.
 
----
+Batch CSV Scoring: Scores uploaded car CSV files in bulk and exports predictions.
 
-## 📂 Repository Structure
+Market Atlas: Maps K-Means clusters into 2D PCA space with optional convex-hull boundaries, centroids, and a live Selected Car pin.
 
-```text
+----------------------------------------------------------------------------------------------------------------------------
+
+✨ Key Features (6 Interactive Tabs)
+
+Price & Deal Verdict: Price prediction, deal verdict, segment info, and matching cars table.
+
+What-If & Compare: 1–15 year depreciation and retention charts.
+
+Batch CSV Valuation: Bulk CSV upload, scoring, and download.
+
+Model Diagnostics: Benchmark view with built-in reference fallback.
+
+Profiles & Skewness: Feature skewness diagnostics.
+
+Market Atlas: 2D PCA cluster map, centroids, convex hulls, and selected-car pin.
+
+-----------------------------------------------------------------------------------------------------------------------------
+
+🧠 Architecture & Fixes
+
+Models: HistGradientBoostingRegressor (autoscope_hgb_model.joblib), autoscope_preprocessor.joblib, seg_scaler.joblib, and kmeans.joblib (k=4).
+
+Dataset: Autoscope_Cleaned.csv (106,264 rows, 6.42 MB) at repository root.
+
+Deployment Updates:
+
+base.py compatibility shim for unpickling artifacts.
+
+plotly.graph_objects charts to avoid plotly.express circular imports.
+
+Path updates so Autoscope_Cleaned.csv loads on Streamlit Community Cloud.
+
+--------------------------------------------------------------------------------------------------------------------
+
+📂 Repository Structure
+
 autoscope-cartography/
 ├── app.py
+├── base.py
+├── Autoscope_Cleaned.csv
 ├── requirements.txt
 ├── README.md
-├── .gitignore
-├── artifacts/
-│   ├── autoscope_hgb_model.joblib
-│   ├── autoscope_preprocessor.joblib
-│   ├── seg_scaler.joblib
-│   └── kmeans.joblib
-└── reports/
-    └── step10_11/
-        ├── model_comparison.csv
-        └── segment_profiles.csv
+├── Data cleaning.ipynb
+├── Data Preprocessing.ipynb
+├── Modeling.ipynb
+├── Clustering.ipynb
+└── artifacts/
+    ├── autoscope_hgb_model.joblib
+    ├── autoscope_preprocessor.joblib
+    ├── kmeans.joblib
+    └── seg_scaler.joblib
 
-1. Clone the repository
+----------------------------------------------------------------------------------------------------------------
+🚀 Steps to Run This Project Locally
 
-git clone [https://github.com/](https://github.com/)<your-username>/autoscope-cartography.git
+Clone the repository and open the project folder:
+
+git clone https://github.com/<your-username>/autoscope-cartography.git
 cd autoscope-cartography
 
-2. Install dependencies
+
+Create and activate a virtual environment:
+
+python -m venv .venv
+# Windows (PowerShell)
+.\.venv\Scripts\Activate.ps1
+# macOS / Linux
+source .venv/bin/activate
+
+
+Install required dependencies:
 
 pip install -r requirements.txt
 
-3. Run the app
+
+Confirm required files are present:
+
+app.py, base.py, Autoscope_Cleaned.csv, requirements.txt
+
+artifacts/ folder with all 4 .joblib files
+
+Start the Streamlit app:
 
 streamlit run app.py
 
+
+Open in browser & verify:
+Visit the local URL shown in the terminal (usually http://localhost:8501).
+Check Tab 1 (Matching Cars) and Tab 6 (Market Atlas) to confirm the dataset loads without errors.
+
+
+---------------------------------------------------------------------------------------------------------------------
+
+☁️ Streamlit Community Cloud
+Keep app.py, base.py, Autoscope_Cleaned.csv, requirements.txt, and artifacts/ in the repository.
+Set Main file path to app.py on Streamlit Community Cloud.
+After pushing updates, open Manage app → ⋮ → Reboot app.
